@@ -1,0 +1,37 @@
+name: Recover missing master build
+on:
+  push:
+    branches: [master]
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: recover-master
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch only if master has no automatic or manual build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          sha=$(gh api "repos/$GH_REPO/commits/master" --jq .sha)
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            sleep 15
+          fi
+          count=$(gh api "repos/$GH_REPO/actions/workflows/build.yml/runs?head_sha=$sha&branch=master&per_page=100" \
+            --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")] | length')
+          if [[ "$count" == 0 && "$(gh api "repos/$GH_REPO/commits/master" --jq .sha)" == "$sha" ]]; then
+            gh workflow run build.yml --ref master -f publish_release=true
+          else
+            echo "Build already recorded or master advanced."
+          fi
