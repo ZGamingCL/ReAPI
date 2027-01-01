@@ -3,8 +3,6 @@ name: C/C++ CI
 on:
   push:
     branches: [master]
-    paths-ignore:
-      - '**.md'
 
   pull_request:
     types: [opened, reopened, synchronize]
@@ -354,11 +352,13 @@ jobs:
           set -euo pipefail
           mkdir -p pkg dist
           version="$APP_VERSION"
+          test "${version##*.}" = "$(git -C src rev-list --count HEAD)"
           cp -a artifacts/linux32/. pkg/
           cp -a artifacts/win32/. pkg/
           rm -f pkg/appversion.h
           if [[ -d pkg/debug ]]; then mv pkg/debug .; fi
           file pkg/addons/amxmodx/modules/reapi_amxx_i386.so | grep -F 'ELF 32-bit'
+          grep -aFq "$version" pkg/addons/amxmodx/modules/reapi_amxx_i386.so
           cp pkg/addons/amxmodx/modules/reapi_amxx_i386.so dist/
           file pkg/addons/amxmodx/modules/reapi_amxx.dll | grep -F 'PE32 executable'
           cp pkg/addons/amxmodx/modules/reapi_amxx.dll dist/
@@ -390,5 +390,5 @@ jobs:
             exit 0
           fi
           git -C src log -1 --format='%s' > notes.md
-          printf '\nCommit %s · [CI run](%s/%s/actions/runs/%s)\n' "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GH_REPO" "$GITHUB_RUN_ID" >> notes.md
+          printf '\nCommit %s Â· [CI run](%s/%s/actions/runs/%s)\n' "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GH_REPO" "$GITHUB_RUN_ID" >> notes.md
           gh release create "$RELEASE_VERSION" --target "$GITHUB_SHA" --latest --title "ReAPI $RELEASE_VERSION" --notes-file notes.md dist/*
