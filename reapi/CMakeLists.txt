@@ -77,6 +77,12 @@ if (CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 8.0)
 	set(COMPILE_FLAGS "${COMPILE_FLAGS} -fcf-protection=none")
 endif()
 
+option(ENABLE_LTO "Enable link-time optimization in GCC release builds" ON)
+if (ENABLE_LTO AND NOT DEBUG AND NOT CMAKE_BUILD_TYPE MATCHES "^[Dd]ebug$" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    set(COMPILE_FLAGS "${COMPILE_FLAGS} -flto")
+    set(LINK_FLAGS "${LINK_FLAGS} -flto")
+endif()
+
 if (NOT DEBUG)
 	set(LINK_FLAGS "${LINK_FLAGS} \
 		-Wl,-gc-sections -Wl,--version-script=\"${PROJECT_SOURCE_DIR}/../version_script.lds\"")
