@@ -11,6 +11,11 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish this build if it is still the default branch head
+        type: boolean
+        default: false
 
 jobs:
   windows:
@@ -320,3 +325,70 @@ jobs:
             *.asc
         env:
           GITHUB_TOKEN: ${{ github.token }}
+
+  release_default:
+    name: Publish verified default branch build
+    needs: [linux, windows]
+    if: github.ref == 'refs/heads/master' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release-default
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: src
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          path: artifacts
+      - name: Package and verify release files
+        shell: bash
+        env:
+          BUILD_SHA: ${{ github.sha }}
+          APP_VERSION: ${{ needs.linux.outputs.app-version }}
+        run: |
+          set -euo pipefail
+          mkdir -p pkg dist
+          version="$APP_VERSION"
+          cp -a artifacts/linux32/. pkg/
+          cp -a artifacts/win32/. pkg/
+          rm -f pkg/appversion.h
+          if [[ -d pkg/debug ]]; then mv pkg/debug .; fi
+          file pkg/addons/amxmodx/modules/reapi_amxx_i386.so | grep -F 'ELF 32-bit'
+          cp pkg/addons/amxmodx/modules/reapi_amxx_i386.so dist/
+          file pkg/addons/amxmodx/modules/reapi_amxx.dll | grep -F 'PE32 executable'
+          cp pkg/addons/amxmodx/modules/reapi_amxx.dll dist/
+          (cd pkg && zip -qr "../dist/reapi-bin-$version.zip" .)
+          [[ "$version" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]+$ ]]
+          echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
+          cd dist
+          for archive in *.zip; do
+            if [[ -f "$archive" ]]; then unzip -tq "$archive"; fi
+          done
+          for archive in *.tar.gz; do
+            if [[ -f "$archive" ]]; then gzip -t "$archive"; fi
+          done
+          sha256sum * > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Publish only the current branch head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ "$(gh api "repos/$GH_REPO/commits/master" --jq .sha)" != "$GITHUB_SHA" ]]; then
+            echo "Superseded by a newer commit."
+            exit 0
+          fi
+          if gh release view "$RELEASE_VERSION" >/dev/null 2>&1; then
+            test "$(gh api "repos/$GH_REPO/commits/$RELEASE_VERSION" --jq .sha)" = "$GITHUB_SHA"
+            gh release view "$RELEASE_VERSION" --json isDraft --jq .isDraft | grep -x false
+            exit 0
+          fi
+          git -C src log -1 --format='%s' > notes.md
+          printf '\nCommit %s · [CI run](%s/%s/actions/runs/%s)\n' "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GH_REPO" "$GITHUB_RUN_ID" >> notes.md
+          gh release create "$RELEASE_VERSION" --target "$GITHUB_SHA" --latest --title "ReAPI $RELEASE_VERSION" --notes-file notes.md dist/*
